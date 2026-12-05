@@ -1,0 +1,45 @@
+
+name: Daily Groww Review Update
+
+on:
+  schedule:
+    # 9:00 AM IST = 3:30 AM UTC
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-groww-review-update
+  cancel-in-progress: false
+
+jobs:
+  update-reviews:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install google-play-scraper
+
+      - name: Collect new Groww reviews
+        run: |
+          python scripts/update_groww_reviews_cloud.py
+
+      - name: Save updated reviews and ID state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/groww_reviews_new_public.csv scripts/review_id_state.json
+          git diff --cached --quiet || git commit -m "Update latest Groww reviews"
+          git push
