@@ -1,7 +1,29 @@
 
-import { NextResponse } from "next/server";
+import { cacheLife } from "next/cache";
+import { connection, NextResponse } from "next/server";
+
+type DashboardAnalysisResult =
+  | { ok: true; data: unknown }
+  | { ok: false; status: number };
+
+async function fetchDashboardAnalysis(
+  webhookUrl: string
+): Promise<DashboardAnalysisResult> {
+  "use cache";
+  cacheLife({ revalidate: 300 });
+
+  const response = await fetch(webhookUrl);
+
+  if (!response.ok) {
+    return { ok: false, status: response.status };
+  }
+
+  return { ok: true, data: await response.json() };
+}
 
 export async function GET() {
+  await connection();
+
   const webhookUrl = process.env.N8N_DASHBOARD_WEBHOOK_URL;
 
   if (!webhookUrl) {
@@ -12,20 +34,16 @@ export async function GET() {
   }
 
   try {
-    const response = await fetch(webhookUrl, {
-      cache: "no-store",
-    });
+    const result = await fetchDashboardAnalysis(webhookUrl);
 
-    if (!response.ok) {
+    if (!result.ok) {
       return NextResponse.json(
         { error: "Unable to fetch dashboard analysis" },
-        { status: response.status }
+        { status: result.status }
       );
     }
 
-    const data = await response.json();
-
-    return NextResponse.json(data);
+    return NextResponse.json(result.data);
   } catch {
     return NextResponse.json(
       { error: "Dashboard API connection failed" },
