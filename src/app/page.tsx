@@ -27,7 +27,7 @@ const themes = [
 ];
 
 const workflow = [
-  ["01", "Manual Trigger", "Starts the review intelligence workflow."],
+  ["01", "Dashboard Trigger", "The Analyse Reviews button starts the review intelligence workflow."],
   ["02", "Google Sheets – Get Rows", "Retrieves the cleaned Groww reviews dataset."],
   ["03", "Aggregate", "Collects review records for downstream processing."],
   ["04", "Batch Splitter", "Divides reviews into batches of 100."],
@@ -63,6 +63,19 @@ type Review = {
   thumbsUpCount: string;
   reviewCreatedVersion: string;
   appVersion: string;
+};
+
+type DashboardOutputs = {
+  found?: boolean;
+  date?: string;
+  approval_status?: string;
+  google_doc_id?: string;
+  google_doc_url?: string;
+  gmail_draft_id?: string;
+  gmail_message_id?: string;
+  google_doc_content?: string;
+  gmail_subject?: string;
+  gmail_body?: string;
 };
 
 function ReviewExplorer() {
@@ -446,6 +459,25 @@ export default function Home() {
   const [analysis, setAnalysis] = useState<DashboardAnalysis | null>(null);
   const [analysisLoading, setAnalysisLoading] = useState(true);
   const [analysisError, setAnalysisError] = useState("");
+  const [outputs, setOutputs] = useState<DashboardOutputs | null>(null);
+  const [outputsLoading, setOutputsLoading] = useState(true);
+  const [outputsError, setOutputsError] = useState("");
+  const [runLoading, setRunLoading] = useState(false);
+  const [runMessage, setRunMessage] = useState("");
+  const [runError, setRunError] = useState("");
+  const [newReviewCount, setNewReviewCount] = useState<number | null>(null);
+  const [newReviewCountError, setNewReviewCountError] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/outputs", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load output details");
+        return response.json();
+      })
+      .then((data: DashboardOutputs) => setOutputs(data))
+      .catch(() => setOutputsError("Unable to load approval and output details."))
+      .finally(() => setOutputsLoading(false));
+  }, []);
 
   useEffect(() => {
     fetch("/api/analysis", { cache: "no-store" })
@@ -457,6 +489,32 @@ export default function Home() {
       .catch(() => setAnalysisError("Unable to load the latest saved analysis."))
       .finally(() => setAnalysisLoading(false));
   }, []);
+
+  useEffect(() => {
+    fetch("/api/new-reviews", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load new reviews");
+        return response.json();
+      })
+      .then((data: Review[]) => setNewReviewCount(data.length))
+      .catch(() => setNewReviewCountError(true));
+  }, []);
+
+  async function startAnalysis() {
+    setRunLoading(true);
+    setRunMessage("");
+    setRunError("");
+    try {
+      const response = await fetch("/api/run-analysis", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to start the analysis workflow.");
+      setRunMessage(data.message || "Analysis workflow started. Complete the human approval form when n8n pauses.");
+    } catch (error) {
+      setRunError(error instanceof Error ? error.message : "Unable to start the analysis workflow.");
+    } finally {
+      setRunLoading(false);
+    }
+  }
 
   const parsedThemes = (() => {
     if (!analysis?.top_themes) return [];
@@ -510,6 +568,39 @@ export default function Home() {
       <div className="mx-auto max-w-[1440px] px-5 py-8 lg:px-10 lg:py-12">
         {tab === "Home" && (
           <div className="space-y-8">
+            <section className="flex flex-col justify-between gap-5 rounded-2xl border border-[#dfe8e1] bg-white p-6 md:flex-row md:items-center md:p-8">
+              <div className="max-w-2xl">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#769080]">Run the AI agents</p>
+                <h2 className="mt-2 text-2xl font-semibold">Generate a fresh Weekly Product Pulse</h2>
+                <p className="mt-2 text-sm leading-6 text-[#758179]">Starts the full review-analysis workflow. It pauses for your approval before creating the Google Docs report and Gmail draft.</p>
+                {runMessage && <p className="mt-3 text-sm font-medium text-[#247344]">{runMessage}</p>}
+                {runError && <p className="mt-3 text-sm text-red-600">{runError}</p>}
+              </div>
+              <button onClick={startAnalysis} disabled={runLoading} className="shrink-0 rounded-xl bg-[#123d2c] px-6 py-4 text-sm font-semibold text-white shadow-sm hover:bg-[#1b503b] disabled:cursor-wait disabled:opacity-60">
+                {runLoading ? "Starting workflow…" : "▶ Analyse Reviews"}
+              </button>
+            </section>
+            {outputs?.found && (
+              <section className="space-y-5 rounded-2xl border border-[#e5ebe6] bg-white p-6 md:p-8">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#769080]">Latest completed run</p><h2 className="mt-1 text-2xl font-semibold">Approval & generated deliverables</h2></div>
+                  <span className="rounded-full bg-[#eaf5ed] px-4 py-2 text-sm font-semibold text-[#174b34]">{outputs.approval_status || "Status unavailable"}</span>
+                </div>
+                <div className="grid gap-5 lg:grid-cols-2">
+                  <article className="rounded-xl border border-[#e5ebe6] bg-[#fbfcfb] p-5">
+                    <h3 className="font-semibold">Google Docs report</h3>
+                    <div className="mt-3 max-h-[520px] overflow-auto whitespace-pre-wrap rounded-lg bg-white p-4 text-sm leading-6 text-[#536259]">{outputs.google_doc_content || "Report content will appear here when the Outputs API returns google_doc_content."}</div>
+                    {outputs.google_doc_url && <a className="mt-3 inline-block text-xs font-semibold text-[#285c3e] underline" href={outputs.google_doc_url} target="_blank" rel="noreferrer">Open original document</a>}
+                  </article>
+                  <article className="rounded-xl border border-[#e5ebe6] bg-[#fbfcfb] p-5">
+                    <h3 className="font-semibold">Gmail draft · Not sent</h3>
+                    <p className="mt-3 rounded-lg bg-white p-3 text-sm font-semibold">{outputs.gmail_subject || "Email subject will appear here when returned by the Outputs API."}</p>
+                    <div className="mt-3 max-h-[480px] overflow-auto whitespace-pre-wrap rounded-lg bg-white p-4 text-sm leading-6 text-[#536259]">{outputs.gmail_body || "Email draft body will appear here when the Outputs API returns gmail_body."}</div>
+                    <p className="mt-3 text-xs text-[#87938c]">Saved as a draft only. It is not automatically sent.</p>
+                  </article>
+                </div>
+              </section>
+            )}
             <section className="overflow-hidden rounded-3xl bg-[#123d2c] p-7 text-white md:p-10">
               <div className="flex flex-col justify-between gap-8 md:flex-row md:items-end">
                 <div className="max-w-2xl">
@@ -541,7 +632,7 @@ export default function Home() {
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-3 text-xs text-[#c2d8ca]">
                     <span>{analysisLoading ? "Calculating…" : `${(((analysis?.reviews_analysed ?? 0) / 10000) * 100).toFixed(1)}% analysed`}</span>
-                    <span>1,739 excluded</span>
+                    <span>Combined original and new review dataset</span>
                   </div>
                 </div>
               </div>
@@ -641,14 +732,16 @@ export default function Home() {
             </div>
             <div className="grid gap-4 md:grid-cols-2">
               <div className="rounded-2xl border border-[#e5ebe6] bg-white p-6">
-                <p className="text-sm text-[#758179]">Initial cleaned dataset</p>
-                <p className="mt-2 text-3xl font-semibold">8,261</p>
-                <p className="mt-1 text-xs text-[#87938c]">Reviews retained after cleaning</p>
+                <p className="text-sm text-[#758179]">Analysed</p>
+                <p className="mt-2 text-3xl font-semibold">{analysisLoading ? "…" : (analysis?.reviews_analysed ?? "—").toLocaleString("en-IN")}</p>
+                <p className="mt-1 text-xs text-[#87938c]">From the latest saved analysis</p>
               </div>
               <div className="rounded-2xl border border-[#e5ebe6] bg-white p-6">
                 <p className="text-sm text-[#758179]">New reviews</p>
-                <p className="mt-2 text-3xl font-semibold">Not connected</p>
-                <p className="mt-1 text-xs text-[#87938c]">Incremental collection is planned</p>
+                <p className="mt-2 text-3xl font-semibold">
+                  {newReviewCountError ? "—" : newReviewCount === null ? "…" : newReviewCount.toLocaleString("en-IN")}
+                </p>
+                <p className="mt-1 text-xs text-[#87938c]">Latest collected reviews</p>
               </div>
    
             </div>
@@ -663,7 +756,7 @@ export default function Home() {
 >
   Download initial CSV
 </a>
-                <button disabled className="cursor-not-allowed rounded-xl border border-[#dce5de] px-5 py-3 text-sm font-semibold text-[#758179] opacity-50">Download new reviews · coming next</button>
+                <a href="/data/groww_reviews_new_public.csv" download="groww_reviews_new_public.csv" className="rounded-xl border border-[#dce5de] px-5 py-3 text-sm font-semibold text-[#123d2c]">Download new reviews CSV</a>
               </div>
             </div>
 <div className="rounded-2xl border border-[#e3eae4] bg-[#f9fbf9] p-5 md:p-7">
