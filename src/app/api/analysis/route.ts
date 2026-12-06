@@ -9,7 +9,7 @@ type DashboardAnalysisResult =
 async function fetchDashboardAnalysis(
   webhookUrl: string
 ): Promise<DashboardAnalysisResult> {
-  "use cache";
+  "use cache: remote";
   cacheLife({ revalidate: 300 });
 
   const response = await fetch(webhookUrl);
