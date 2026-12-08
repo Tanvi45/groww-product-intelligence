@@ -465,6 +465,7 @@ export default function Home() {
   const [runLoading, setRunLoading] = useState(false);
   const [runMessage, setRunMessage] = useState("");
   const [runError, setRunError] = useState("");
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [newReviewCount, setNewReviewCount] = useState<number | null>(null);
   const [newReviewCountError, setNewReviewCountError] = useState(false);
 
@@ -500,15 +501,32 @@ export default function Home() {
       .catch(() => setNewReviewCountError(true));
   }, []);
 
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = setTimeout(() => {
+      setCooldownSeconds((seconds) => (seconds <= 1 ? 0 : seconds - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [cooldownSeconds]);
+
   async function startAnalysis() {
+    if (runLoading || cooldownSeconds > 0) return;
     setRunLoading(true);
     setRunMessage("");
     setRunError("");
     try {
       const response = await fetch("/api/run-analysis", { method: "POST" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Unable to start the analysis workflow.");
-      setRunMessage(data.message || "Analysis workflow started. Complete the human approval form when n8n pauses.");
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        const retryAfter = Number(data?.retryAfterSeconds);
+        if (response.status === 429) {
+          setCooldownSeconds(retryAfter > 0 ? retryAfter : 60);
+          return;
+        }
+        throw new Error(data?.error || "Unable to start the analysis workflow.");
+      }
+      setRunMessage(data?.message || "Analysis workflow started. Complete the human approval form when n8n pauses.");
+      setCooldownSeconds(60);
     } catch (error) {
       setRunError(error instanceof Error ? error.message : "Unable to start the analysis workflow.");
     } finally {
@@ -575,9 +593,14 @@ export default function Home() {
                 <p className="mt-2 text-sm leading-6 text-[#758179]">Starts the full review-analysis workflow. It pauses for your approval before creating the Google Docs report and Gmail draft.</p>
                 {runMessage && <p className="mt-3 text-sm font-medium text-[#247344]">{runMessage}</p>}
                 {runError && <p className="mt-3 text-sm text-red-600">{runError}</p>}
+                {!runLoading && cooldownSeconds > 0 && (
+                  <p className="mt-3 text-sm font-medium text-[#8a6d1f]">
+                    Please wait {cooldownSeconds}s before starting another analysis.
+                  </p>
+                )}
               </div>
-              <button onClick={startAnalysis} disabled={runLoading} className="shrink-0 rounded-xl bg-[#123d2c] px-6 py-4 text-sm font-semibold text-white shadow-sm hover:bg-[#1b503b] disabled:cursor-wait disabled:opacity-60">
-                {runLoading ? "Starting workflow…" : "▶ Analyse Reviews"}
+              <button onClick={startAnalysis} disabled={runLoading || cooldownSeconds > 0} className="shrink-0 rounded-xl bg-[#123d2c] px-6 py-4 text-sm font-semibold text-white shadow-sm hover:bg-[#1b503b] disabled:cursor-not-allowed disabled:opacity-60">
+                {runLoading ? "Starting workflow…" : cooldownSeconds > 0 ? `Wait ${cooldownSeconds}s` : "▶ Analyse Reviews"}
               </button>
             </section>
             {outputs?.found && (
