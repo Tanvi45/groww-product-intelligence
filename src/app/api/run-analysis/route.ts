@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 
 const COOLDOWN_MS = 60_000;
@@ -45,6 +46,7 @@ export async function POST() {
   }
 
   triggerInProgress = true;
+  const runId = randomUUID();
 
   try {
     const response = await fetch(webhookUrl, {
@@ -53,6 +55,7 @@ export async function POST() {
       body: JSON.stringify({
         source: "groww_dashboard",
         action: "analyse_reviews",
+        run_id: runId,
       }),
       cache: "no-store",
       signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
@@ -72,8 +75,9 @@ export async function POST() {
 
     return NextResponse.json({
       started: true,
+      runId,
       message:
-        "Analysis workflow triggered. Complete the approval form when the workflow pauses in n8n.",
+        "Analysis workflow triggered. Complete the approval form when n8n pauses.",
     });
   } catch (error) {
     const timedOut =

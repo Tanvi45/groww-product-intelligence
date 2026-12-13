@@ -1,27 +1,16 @@
-import { cacheLife } from "next/cache";
 import { connection, NextResponse } from "next/server";
 
-type DashboardOutputsResult =
-  | { ok: true; data: unknown }
-  | { ok: false; status: number };
-
-async function fetchDashboardOutputs(
-  webhookUrl: string
-): Promise<DashboardOutputsResult> {
-  "use cache: remote";
-  cacheLife({ revalidate: 300 });
-
-  const response = await fetch(webhookUrl);
-
-  if (!response.ok) {
-    return { ok: false, status: response.status };
-  }
-
-  return { ok: true, data: await response.json() };
-}
-
-export async function GET() {
+export async function GET(request: Request) {
   await connection();
+
+  const runId = new URL(request.url).searchParams.get("runId");
+
+  if (!runId) {
+    return NextResponse.json(
+      { found: false, message: "A runId query parameter is required." },
+      { status: 400, headers: { "Cache-Control": "no-store, max-age=0" } }
+    );
+  }
 
   const webhookUrl = process.env.N8N_OUTPUTS_WEBHOOK_URL;
 
@@ -33,16 +22,33 @@ export async function GET() {
   }
 
   try {
-    const result = await fetchDashboardOutputs(webhookUrl);
+    const outputsUrl = new URL(webhookUrl);
+outputsUrl.searchParams.set("runId", runId);
 
-    if (!result.ok) {
+const response = await fetch(outputsUrl.toString(), {
+  cache: "no-store",
+});
+
+    if (!response.ok) {
       return NextResponse.json(
         { error: "Unable to fetch dashboard outputs" },
         { status: 502 }
       );
     }
 
-    return NextResponse.json(result.data);
+    const data = await response.json();
+
+    // Never let a previous run's latest_outputs row satisfy the current run.
+    if (!data?.found || String(data.run_id || "") !== runId) {
+      return NextResponse.json(
+        { found: false, pending: true, run_id: runId, message: "No output record is available for this run yet." },
+        { headers: { "Cache-Control": "no-store, max-age=0" } }
+      );
+    }
+
+    return NextResponse.json(data, {
+      headers: { "Cache-Control": "no-store, max-age=0" },
+    });
   } catch {
     return NextResponse.json(
       { error: "Outputs API connection failed" },
